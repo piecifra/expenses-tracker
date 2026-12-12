@@ -1,0 +1,351 @@
+# CI for the self-hosted Expenses app.
+#
+# Only stock actions are used (checkout, setup-python, setup-node).
+# PostgreSQL and migration jobs switch themselves on when the relevant
+# code is present.
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.12"
+  NODE_VERSION: "22"
+
+jobs:
+  backend-sqlite:
+    name: Backend tests (SQLite)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install backend dependencies
+        run: pip install -r backend/requirements-dev.txt
+      - name: Run pytest
+        working-directory: backend
+        env:
+          TZ: Europe/Zurich
+        run: python -m pytest -q
+
+  backend-postgres:
+    name: Backend tests (PostgreSQL)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: expenses
+          POSTGRES_PASSWORD: expenses
+          POSTGRES_DB: expenses
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U expenses -d expenses"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install backend dependencies
+        run: pip install -r backend/requirements-dev.txt
+      - name: Check whether the PostgreSQL backend is present
+        id: pg
+        run: |
+          if grep -Rqs "psycopg" backend/app backend/requirements.txt; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::PostgreSQL backend not merged yet (P0.2); skipping the PostgreSQL test run."
+          fi
+      - name: Create test databases
+        if: steps.pg.outputs.available == 'true'
+        run: |
+          pip install "psycopg[binary]"
+          python - <<'PY'
+          import psycopg
+          dsn = "postgresql://expenses:expenses@127.0.0.1:5432/expenses"
+          with psycopg.connect(dsn, autocommit=True) as conn:
+              for name in ("expenses_fuel", "expenses_test", "expenses_fuel_test"):
+                  conn.execute(f'CREATE DATABASE "{name}"')
+          PY
+      - name: Run pytest (PostgreSQL)
+        if: steps.pg.outputs.available == 'true'
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql://expenses:expenses@127.0.0.1:5432/expenses
+          FUEL_DATABASE_URL: postgresql://expenses:expenses@127.0.0.1:5432/expenses_fuel
+          TEST_DATABASE_URL: postgresql://expenses:expenses@127.0.0.1:5432/expenses_test
+          TEST_FUEL_DATABASE_URL: postgresql://expenses:expenses@127.0.0.1:5432/expenses_fuel_test
+          TZ: Europe/Zurich
+        run: python -m pytest -q
+
+  migrations:
+    name: Upgrade / migration matrix
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: expenses
+          POSTGRES_PASSWORD: expenses
+          POSTGRES_DB: expenses
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U expenses -d expenses"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install backend dependencies
+        run: pip install -r backend/requirements-dev.txt
+      - name: Check whether the migration tooling is present
+        id: mig
+        run: |
+          if grep -Rqs "schema_migrations" backend/app; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Migration framework not merged yet (P0.1); skipping the matrix."
+          fi
+      - name: Create test databases
+        if: steps.mig.outputs.available == 'true'
+        run: |
+          pip install "psycopg[binary]"
+          python - <<'PY'
+          import psycopg
+          dsn = "postgresql://expenses:expenses@127.0.0.1:5432/expenses"
+          with psycopg.connect(dsn, autocommit=True) as conn:
+              for name in ("expenses_fuel", "expenses_test", "expenses_fuel_test"):
+                  conn.execute(f'CREATE DATABASE "{name}"')
+          PY
+      - name: Run migration, upgrade and SQLite-to-PostgreSQL copy tests
+        if: steps.mig.outputs.available == 'true'
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql://expenses:expenses@127.0.0.1:5432/expenses
+          FUEL_DATABASE_URL: postgresql://expenses:expenses@127.0.0.1:5432/expenses_fuel
+          TEST_DATABASE_URL: postgresql://expenses:expenses@127.0.0.1:5432/expenses_test
+          TEST_FUEL_DATABASE_URL: postgresql://expenses:expenses@127.0.0.1:5432/expenses_fuel_test
+          TZ: Europe/Zurich
+        run: |
+          files=$(ls tests/test_*migrat*.py tests/test_*upgrade*.py tests/test_*copy*.py tests/test_*backup*.py tests/test_*postgres*.py 2>/dev/null || true)
+          if [ -n "$files" ]; then
+            python -m pytest -q $files
+          else
+            echo "::notice::No migration/upgrade tests found yet (P0.3); skipping."
+          fi
+
+  frontend:
+    name: Frontend check, unit, build, Playwright + axe
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: svelte-check / lint
+        working-directory: frontend
+        run: |
+          if node -e "process.exit(require('./package.json').scripts?.check ? 0 : 1)"; then
+            npm run check
+          else
+            echo "::notice::npm run check not added yet (P1.0); skipping."
+          fi
+      - name: Unit tests (Vitest)
+        working-directory: frontend
+        run: |
+          if node -e "process.exit(require('./package.json').scripts?.test ? 0 : 1)"; then
+            npm test -- --run
+          else
+            echo "::notice::npm test not added yet (P1.0); skipping."
+          fi
+      - name: Build
+        working-directory: frontend
+        run: npm run build
+      - name: Install Playwright browser
+        working-directory: frontend
+        run: |
+          if [ -f playwright.config.ts ] || [ -f playwright.config.js ]; then
+            npx playwright install --with-deps chromium
+          else
+            echo "::notice::Playwright config not added yet (P1.0); skipping."
+          fi
+      - name: Playwright smoke + axe
+        working-directory: frontend
+        run: |
+          if [ -f playwright.config.ts ] || [ -f playwright.config.js ]; then
+            npm run test:e2e
+          else
+            echo "::notice::Playwright config not added yet (P1.0); skipping."
+          fi
+
+  docker-smoke:
+    name: Docker build + compose smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate compose files
+        env:
+          APP_PASSWORD: smoke
+          POSTGRES_PASSWORD: smoke
+          APP_DOMAIN: expenses.example.test
+        run: |
+          docker compose version
+          docker compose -f docker-compose.yml config -q
+          docker compose -f docker-compose.postgres.yml config -q
+          docker compose -f docker-compose.yml -f docker-compose.https.yml config -q
+          docker compose -f docker-compose.postgres.yml -f docker-compose.https.yml config -q
+      - name: SQLite compose smoke (health, add/edit, restart persistence)
+        run: bash scripts/ci/compose-smoke.sh
+      - name: Check whether the PostgreSQL backend is present
+        id: pg
+        run: |
+          if grep -Rqs "psycopg" backend/app backend/requirements.txt; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::PostgreSQL backend not merged yet (P0.2); skipping the PostgreSQL compose smoke."
+          fi
+      - name: PostgreSQL compose smoke (health, add/edit, restart, DB-down readiness)
+        if: steps.pg.outputs.available == 'true'
+        env:
+          SMOKE_DB: postgres
+        run: bash scripts/ci/compose-smoke.sh
+
+  docker-multiarch:
+    name: Docker multi-arch build + smoke (amd64, arm64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Register arm64 emulation (QEMU)
+        run: |
+          # binfmt registration runs in a privileged container; GitHub-hosted
+          # runners allow it. Only arm64 is registered: the amd64 build and
+          # smoke run natively. The emulator image is pinned by tag.
+          docker run --privileged --rm tonistiigi/binfmt:qemu-v8.1.5 --install arm64
+      - name: Create a buildx builder
+        run: |
+          docker buildx version
+          docker buildx create --name expenses-multiarch --driver docker-container --use
+          docker buildx inspect --bootstrap
+      - name: Build and load linux/amd64 (native)
+        id: build_amd64
+        run: |
+          start=$(date +%s)
+          docker buildx build --platform linux/amd64 --load \
+            --build-arg APP_VERSION="ci-${GITHUB_SHA:-local}" \
+            --tag expenses:ci-amd64 .
+          echo "seconds=$(( $(date +%s) - start ))" >> "${GITHUB_OUTPUT:-/dev/null}"
+      - name: Build and load linux/arm64 (QEMU emulation)
+        id: build_arm64
+        run: |
+          start=$(date +%s)
+          docker buildx build --platform linux/arm64 --load \
+            --build-arg APP_VERSION="ci-${GITHUB_SHA:-local}" \
+            --tag expenses:ci-arm64 .
+          echo "seconds=$(( $(date +%s) - start ))" >> "${GITHUB_OUTPUT:-/dev/null}"
+      - name: Build one multi-arch image index (no push)
+        id: build_manifest
+        run: |
+          start=$(date +%s)
+          docker buildx build \
+            --platform linux/amd64,linux/arm64 \
+            --build-arg APP_VERSION="ci-${GITHUB_SHA:-local}" \
+            --tag expenses:ci-multiarch \
+            --output "type=oci,dest=/tmp/expenses-multiarch.tar,oci-mediatypes=true" \
+            .
+          echo "seconds=$(( $(date +%s) - start ))" >> "${GITHUB_OUTPUT:-/dev/null}"
+          ls -lh /tmp/expenses-multiarch.tar
+      - name: Verify the image index lists amd64 and arm64
+        run: python3 scripts/ci/check-oci-index.py /tmp/expenses-multiarch.tar linux/amd64 linux/arm64
+      - name: Smoke linux/amd64
+        id: smoke_amd64
+        run: |
+          start=$(date +%s)
+          bash scripts/ci/multiarch-smoke.sh expenses:ci-amd64 linux/amd64
+          echo "seconds=$(( $(date +%s) - start ))" >> "${GITHUB_OUTPUT:-/dev/null}"
+      - name: Smoke linux/arm64
+        id: smoke_arm64
+        run: |
+          start=$(date +%s)
+          bash scripts/ci/multiarch-smoke.sh expenses:ci-arm64 linux/arm64
+          echo "seconds=$(( $(date +%s) - start ))" >> "${GITHUB_OUTPUT:-/dev/null}"
+      - name: Record sizes, build times and image-history check
+        if: always()
+        env:
+          AMD64_BUILD: ${{ steps.build_amd64.outputs.seconds }}
+          ARM64_BUILD: ${{ steps.build_arm64.outputs.seconds }}
+          MANIFEST_BUILD: ${{ steps.build_manifest.outputs.seconds }}
+          AMD64_SMOKE: ${{ steps.smoke_amd64.outputs.seconds }}
+          ARM64_SMOKE: ${{ steps.smoke_arm64.outputs.seconds }}
+        run: |
+          set -euo pipefail
+          for image in expenses:ci-amd64 expenses:ci-arm64; do
+            if ! docker image inspect "$image" >/dev/null 2>&1; then
+              echo "::warning::$image was not built; skipping its history check and size."
+              continue
+            fi
+            history=$(docker history --no-trunc --format '{{.CreatedBy}}' "$image")
+            config=$(docker image inspect --format '{{json .Config.Env}}' "$image")
+            # App secrets are runtime environment only; they must never be baked
+            # into a layer or the image config.
+            if printf '%s\n%s\n' "$history" "$config" | \
+                grep -Eiq '(APP_PASSWORD|SECRET_KEY|SMTP_PASSWORD|POSTGRES_PASSWORD|GHCR_TOKEN|PRIVATE KEY)'; then
+              echo "::error::$image history or config contains a secret-looking value"
+              exit 1
+            fi
+          done
+          size() {
+            if docker image inspect "$1" >/dev/null 2>&1; then
+              docker image inspect --format '{{.Size}}' "$1"
+            else
+              echo 0
+            fi
+          }
+          size_amd64=$(size expenses:ci-amd64)
+          size_arm64=$(size expenses:ci-arm64)
+          mib() {
+            if [ "$1" = "0" ]; then echo "n/a"; else awk -v bytes="$1" 'BEGIN { printf "%.0f MiB", bytes / 1048576 }'; fi
+          }
+          {
+            echo "### Multi-arch image (built locally, no registry push)"
+            echo ""
+            echo "| platform | image size | build time | smoke test |"
+            echo "|---|---|---|---|"
+            echo "| linux/amd64 | $(mib "$size_amd64") | ${AMD64_BUILD:-n/a}s (native) | ${AMD64_SMOKE:-n/a}s |"
+            echo "| linux/arm64 | $(mib "$size_arm64") | ${ARM64_BUILD:-n/a}s (QEMU) | ${ARM64_SMOKE:-n/a}s |"
+            echo ""
+            echo "Single multi-arch OCI index assembled in ${MANIFEST_BUILD:-n/a}s; both platforms are one manifest, not separate tags."
+            echo "Image history and config contain no application secrets."
+          } | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+
+  secret-scan:
+    name: gitleaks (tree + history)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Scan working tree and full git history
+        run: |
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1 \
+            detect --source=/repo --redact --verbose

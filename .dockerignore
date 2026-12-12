@@ -1,0 +1,27 @@
+# Build context hygiene: the image only needs frontend/, backend/app,
+# backend/requirements.txt and VERSION.
+.git
+.gitignore
+.github
+.agent-runtime
+**/node_modules
+**/__pycache__
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+backend/static
+backend/tests
+frontend/test-results
+frontend/playwright-report
+data
+.env
+.env.*
+!.env.example
+*.db
+*.db-wal
+*.db-shm
+*.dump
+*.sqlite
+scripts
+docs
+*.md

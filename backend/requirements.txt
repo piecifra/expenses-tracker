@@ -1,0 +1,9 @@
+fastapi==0.156.6
+# FastAPI 0.156 calls the OpenTelemetry get_logger() API that changed in 1.46;
+# pin the last compatible API release until FastAPI is upgraded.
+opentelemetry-api==1.45.0
+uvicorn[standard]==0.54.0
+httpx==0.28.1
+python-multipart==0.0.32
+tzdata==2025.3
+psycopg[binary]==3.2.3

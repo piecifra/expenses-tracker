@@ -1,0 +1,19 @@
+# gitleaks configuration for the expenses tracker.
+#
+# The default rules are kept; this file only excludes a local agent runtime
+# directory that development tooling may mount into a working copy. It is not
+# part of the project and its bundled documentation contains example tokens
+# that trigger generic-api-key false positives.
+#
+# Run:
+#   gitleaks dir . --config .gitleaks.toml
+#   gitleaks git .
+
+title = "expenses-tracker"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Local agent runtime, not project source"
+paths = ['''\.agent-runtime/''']

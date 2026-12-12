@@ -1,0 +1,61 @@
+name: Feature request
+description: Suggest a change or a new capability
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the suggestion. Keep the app focused on being a reliable,
+        self-hosted personal finance tool. Explain the problem first, then the
+        smallest change that would solve it.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve?
+      description: Describe your workflow and where it hurts today.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: What should the app do instead? Include examples of the UI or API if useful.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Existing workarounds, other tools, or a smaller change.
+    validations:
+      required: false
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Expenses and imports
+        - Reports, budgets and planning
+        - Fuel log
+        - Authentication and security
+        - Docker, deployment and upgrades
+        - Database and migrations
+        - Documentation
+        - Other
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: Before submitting
+      options:
+        - label: This request does not contain secrets or real personal financial data.
+          required: true
+        - label: I searched existing issues and discussions for this idea.
+          required: true

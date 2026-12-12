@@ -1,0 +1,56 @@
+# --- Runtime data and secrets (never commit) ---
+data/
+.agent-runtime/
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+secrets/
+
+# Databases and SQLite side files
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite3
+
+# --- Dependencies and build outputs ---
+node_modules/
+backend/static/
+frontend/dist/
+dist/
+build/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+coverage.xml
+htmlcov/
+coverage/
+.eslintcache
+
+# --- Test and browser reports ---
+.playwright-report/
+playwright-report/
+test-results/
+blob-report/
+playwright/.cache/
+*.log
+
+# --- Backups and exports ---
+backups/
+exports/
+reports/
+
+# --- Editor and OS noise ---
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp

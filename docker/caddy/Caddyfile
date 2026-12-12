@@ -1,0 +1,12 @@
+# Caddy reverse proxy for docker-compose.https.yml.
+# APP_DOMAIN is provided by the compose file; certificates are obtained
+# automatically over ACME once DNS points at this host and ports 80/443 are open.
+{$APP_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy expenses:8000
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+}

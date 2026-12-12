@@ -1,0 +1,42 @@
+# HTTPS overlay (Caddy with automatic Let's Encrypt certificates):
+#
+#   # .env: APP_DOMAIN=expenses.example.com, BIND_ADDR=127.0.0.1 (optional)
+#   docker compose -f docker-compose.yml -f docker-compose.https.yml up -d --build
+#
+# Caddy publishes 80/443 and proxies to the app. The app's own port stays
+# published by the base file; set BIND_ADDR=127.0.0.1 in .env so it is only
+# reachable through Caddy. Use the same overlay with docker-compose.postgres.yml
+# if you run PostgreSQL:
+#   docker compose -f docker-compose.postgres.yml -f docker-compose.https.yml up -d --build
+services:
+  caddy:
+    image: caddy:2.8-alpine
+    container_name: ${CADDY_CONTAINER_NAME:-expenses-caddy}
+    restart: unless-stopped
+    depends_on:
+      expenses:
+        condition: service_healthy
+    ports:
+      - target: 80
+        published: "${HTTP_PORT:-80}"
+        protocol: tcp
+      - target: 443
+        published: "${HTTPS_PORT:-443}"
+        protocol: tcp
+      - target: 443
+        published: "${HTTPS_PORT:-443}"
+        protocol: udp
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?Set APP_DOMAIN in .env}
+      TZ: ${TZ:-Europe/Zurich}
+    volumes:
+      - ./docker/caddy/Caddyfile:/etc/caddy/Caddyfile:ro,Z
+      - caddy-data:/data
+      - caddy-config:/config
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+
+volumes:
+  caddy-data:
+  caddy-config:

@@ -1,0 +1,88 @@
+name: Bug report
+description: Something does not work as expected
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug. Please use **synthetic data**
+        in screenshots and logs: never paste real transactions, account numbers,
+        database files, or `.env` contents.
+
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      description: Release tag, image tag, or `git rev-parse --short HEAD`.
+      placeholder: "e.g. v1.0.0 or e5e62ae"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: Deployment
+      options:
+        - Docker Compose with SQLite
+        - Docker Compose with PostgreSQL
+        - Local development (uvicorn + Vite)
+        - Other (describe below)
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The smallest sequence that still shows the problem.
+      placeholder: |
+        1. Go to ...
+        2. Add an expense with ...
+        3. See ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+      description: Include the exact error message if there is one.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or screenshots
+      description: Redact secrets, cookies, hostnames, and personal financial data first.
+      render: shell
+    validations:
+      required: false
+
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and OS (if the bug is in the UI)
+      placeholder: "e.g. Firefox 133 on Windows 11, iPhone Safari 18"
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: Before submitting
+      options:
+        - label: I removed passwords, tokens, cookies, private hostnames, and real financial data from this report.
+          required: true
+        - label: This is not a security vulnerability (those are reported privately, see SECURITY.md).
+          required: true
+        - label: I searched existing issues for the same problem.
+          required: true

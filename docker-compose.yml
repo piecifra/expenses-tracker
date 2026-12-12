@@ -1,0 +1,93 @@
+# SQLite quick start — zero config:
+#   docker compose up -d --build
+#
+# Data is kept in the named volume "expenses-data" by default. On a NAS it is
+# usually nicer to keep it in a visible folder owned by your DSM user:
+#   DATA_VOLUME=./data
+#   PUID=1026
+#   PGID=100
+# (see .env.example; Docker Compose reads .env automatically for interpolation).
+#
+# Image publishing is documented in docs/PUBLISHING.md and disabled by default.
+name: expenses
+
+services:
+  expenses:
+    build:
+      context: .
+      args:
+        APP_VERSION: ${APP_VERSION:-dev}
+    image: ${IMAGE_NAME:-expenses-app:local}
+    container_name: ${CONTAINER_NAME:-expenses}
+    restart: unless-stopped
+    init: true
+    # The image itself runs as UID/GID 10001. Override on a NAS so a bind-mounted
+    # data folder stays owned by your DSM user (PUID/PGID in .env).
+    user: "${PUID:-10001}:${PGID:-10001}"
+    ports:
+      - target: 8000
+        published: "${PORT:-8090}"
+        host_ip: "${BIND_ADDR:-0.0.0.0}"
+        protocol: tcp
+    environment:
+      # Login. Empty = no login (only safe on a trusted network; see README).
+      APP_PASSWORD: ${APP_PASSWORD:-}
+      APP_PASSWORD_HASH: ${APP_PASSWORD_HASH:-}
+      PROXY_AUTH_HEADER: ${PROXY_AUTH_HEADER:-}
+      PROXY_AUTH_SECRET: ${PROXY_AUTH_SECRET:-}
+      # Database contract: SQLite URLs by default, legacy DB_PATH still honoured.
+      DATABASE_URL: ${DATABASE_URL:-sqlite:////data/expenses.db}
+      FUEL_DATABASE_URL: ${FUEL_DATABASE_URL:-sqlite:////data/gas.db}
+      DB_PATH: ${DB_PATH:-/data/expenses.db}
+      GAS_DB_PATH: ${GAS_DB_PATH:-/data/gas.db}
+      DB_CONNECT_TIMEOUT: ${DB_CONNECT_TIMEOUT:-10}
+      PGSSLMODE: ${PGSSLMODE:-}
+      # App, backups and housekeeping.
+      APP_VERSION: ${APP_VERSION:-dev}
+      TZ: ${TZ:-Europe/Zurich}
+      DATA_DIR: /data
+      STATIC_DIR: /app/static
+      BACKUP_DIR: ${BACKUP_DIR:-/data/backups}
+      BACKUP_HOUR: ${BACKUP_HOUR:-3}
+      BACKUP_KEEP: ${BACKUP_KEEP:-14}
+      EXPORT_KEEP: ${EXPORT_KEEP:-14}
+      EXPORTS_DIR: ${EXPORTS_DIR:-/data/exports}
+      REPORTS_DIR: ${REPORTS_DIR:-/data/reports}
+      SESSION_DAYS: ${SESSION_DAYS:-90}
+      HSTS_ENABLED: ${HSTS_ENABLED:-1}
+      HSTS_MAX_AGE: ${HSTS_MAX_AGE:-15552000}
+      LOGIN_MAX_ATTEMPTS: ${LOGIN_MAX_ATTEMPTS:-5}
+      LOGIN_WINDOW_SECONDS: ${LOGIN_WINDOW_SECONDS:-900}
+      LOGIN_BACKOFF_SECONDS: ${LOGIN_BACKOFF_SECONDS:-60}
+      SECRET_KEY: ${SECRET_KEY:-}
+      BACKGROUND_TASKS: ${BACKGROUND_TASKS:-1}
+      # FX / reporting / mail (all optional).
+      FX_URL: ${FX_URL:-https://api.frankfurter.dev/v1}
+      FX_ENABLED: ${FX_ENABLED:-1}
+      DEFAULT_FX: ${DEFAULT_FX:-1.07}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_SSL: ${SMTP_SSL:-0}
+      REPORT_EMAIL: ${REPORT_EMAIL:-}
+    volumes:
+      # :Z relabels a bind-mounted host folder for SELinux and is a no-op on
+      # systems without SELinux. Named volumes are unaffected.
+      - "${DATA_VOLUME:-expenses-data}:/data:Z"
+    # Readiness (not liveness): also fails while the database is unreachable or
+    # still migrating. Kept in compose as well as the image so it works on
+    # runtimes that do not inherit image healthchecks.
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/ready', timeout=4).status == 200 else 1)\""]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+
+volumes:
+  expenses-data:

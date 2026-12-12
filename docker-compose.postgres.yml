@@ -1,0 +1,108 @@
+# PostgreSQL stack:
+#   cp .env.example .env   # set POSTGRES_PASSWORD (and the other secrets)
+#   docker compose -f docker-compose.postgres.yml up -d --build
+#
+# The app keeps /data for backups (including pg_dump files), exports and its
+# secret key; PostgreSQL data lives in the named volume "pgdata". Credentials
+# come from .env only — never bake them into the image or commit them.
+name: expenses-pg
+
+services:
+  expenses:
+    build:
+      context: .
+      args:
+        APP_VERSION: ${APP_VERSION:-dev}
+    image: ${IMAGE_NAME:-expenses-app:local}
+    container_name: ${CONTAINER_NAME:-expenses-pg}
+    restart: unless-stopped
+    init: true
+    user: "${PUID:-10001}:${PGID:-10001}"
+    ports:
+      - target: 8000
+        published: "${PORT:-8090}"
+        host_ip: "${BIND_ADDR:-0.0.0.0}"
+        protocol: tcp
+    environment:
+      APP_PASSWORD: ${APP_PASSWORD:-}
+      APP_PASSWORD_HASH: ${APP_PASSWORD_HASH:-}
+      # PostgreSQL backend. POSTGRES_PASSWORD must be URL-safe
+      # (letters/digits/-/_/.) because it is part of both URLs below.
+      DATABASE_URL: postgresql://${POSTGRES_USER:-expenses}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-expenses}?sslmode=${PGSSLMODE:-disable}
+      FUEL_DATABASE_URL: postgresql://${POSTGRES_USER:-expenses}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_FUEL_DB:-expenses_fuel}?sslmode=${PGSSLMODE:-disable}
+      DB_CONNECT_TIMEOUT: ${DB_CONNECT_TIMEOUT:-10}
+      APP_VERSION: ${APP_VERSION:-dev}
+      TZ: ${TZ:-Europe/Zurich}
+      DATA_DIR: /data
+      STATIC_DIR: /app/static
+      BACKUP_DIR: ${BACKUP_DIR:-/data/backups}
+      BACKUP_HOUR: ${BACKUP_HOUR:-3}
+      BACKUP_KEEP: ${BACKUP_KEEP:-14}
+      EXPORT_KEEP: ${EXPORT_KEEP:-14}
+      EXPORTS_DIR: ${EXPORTS_DIR:-/data/exports}
+      REPORTS_DIR: ${REPORTS_DIR:-/data/reports}
+      SESSION_DAYS: ${SESSION_DAYS:-90}
+      HSTS_ENABLED: ${HSTS_ENABLED:-1}
+      HSTS_MAX_AGE: ${HSTS_MAX_AGE:-15552000}
+      LOGIN_MAX_ATTEMPTS: ${LOGIN_MAX_ATTEMPTS:-5}
+      LOGIN_WINDOW_SECONDS: ${LOGIN_WINDOW_SECONDS:-900}
+      LOGIN_BACKOFF_SECONDS: ${LOGIN_BACKOFF_SECONDS:-60}
+      SECRET_KEY: ${SECRET_KEY:-}
+      BACKGROUND_TASKS: ${BACKGROUND_TASKS:-1}
+      FX_URL: ${FX_URL:-https://api.frankfurter.dev/v1}
+      FX_ENABLED: ${FX_ENABLED:-1}
+      DEFAULT_FX: ${DEFAULT_FX:-1.07}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_SSL: ${SMTP_SSL:-0}
+      REPORT_EMAIL: ${REPORT_EMAIL:-}
+    volumes:
+      # :Z relabels a bind-mounted host folder for SELinux and is a no-op on
+      # systems without SELinux. Named volumes are unaffected.
+      - "${DATA_VOLUME:-expenses-data}:/data:Z"
+    # Readiness: also fails while PostgreSQL is unreachable or the schema is
+    # still migrating. Explicit here so the HTTPS overlay's health-gated
+    # depends_on works on runtimes that do not inherit image healthchecks.
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/ready', timeout=4).status == 200 else 1)\""]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+    depends_on:
+      db:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+
+  db:
+    image: postgres:16-alpine
+    container_name: ${POSTGRES_CONTAINER_NAME:-expenses-db}
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-expenses}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-expenses}
+      FUEL_DB: ${POSTGRES_FUEL_DB:-expenses_fuel}
+      PGDATA: /var/lib/postgresql/data/pgdata
+      TZ: ${TZ:-Europe/Zurich}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/postgres/init-fuel-db.sh:/docker-entrypoint-initdb.d/10-fuel-db.sh:ro,Z
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+
+volumes:
+  expenses-data:
+  pgdata:
