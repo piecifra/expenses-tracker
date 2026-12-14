@@ -181,6 +181,11 @@ jobs:
       - name: Build
         working-directory: frontend
         run: npm run build
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install backend dependencies for Playwright
+        run: pip install -r backend/requirements.txt
       - name: Install Playwright browser
         working-directory: frontend
         run: |

@@ -7,7 +7,7 @@
 # Checks: image builds, container becomes healthy via /api/ready, login works,
 # an expense can be added and edited through the API, the edit survives a
 # restart, and the image runs as non-root. For PostgreSQL it also stops the DB
-# and asserts that the container turns unhealthy.
+# and asserts that /api/ready fails.
 #
 # Works with Docker Compose (CI) and with podman-compose locally:
 #   COMPOSE="podman-compose" CONTAINER_ENGINE=podman SMOKE_DB=sqlite bash ...
@@ -151,14 +151,17 @@ PY
 if [ "$SMOKE_DB" = "postgres" ]; then
     echo "==> stopping PostgreSQL and checking that readiness fails"
     compose stop db >/dev/null
-    status=
+    # Probe /api/ready directly. Container health has a 60s start period and
+    # three 30s retries, which can outlast this smoke test even when readiness
+    # is already failing.
+    code=
     for _ in $(seq 1 45); do
-        status=$(container_health "$APP_CONTAINER")
-        [ "$status" = "unhealthy" ] && break
+        code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 3 "$BASE/api/ready" || true)
+        [ "$code" = "503" ] && break
         sleep 2
     done
-    if [ "$status" != "unhealthy" ]; then
-        echo "App did not become unhealthy after PostgreSQL stopped (status: ${status:-unknown})."
+    if [ "$code" != "503" ]; then
+        echo "/api/ready did not fail after PostgreSQL stopped (last HTTP ${code:-unknown})."
         exit 1
     fi
     echo "readiness correctly fails without the database"
